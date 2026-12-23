@@ -1,0 +1,71 @@
+id: monthly_net_revenue
+question: >
+  Net revenue per calendar month for January to March 2026, by order date. Net revenue is the value of the items
+  of paid orders minus the refunds of those orders. Guest orders count, test accounts do not.
+columns: [month, net_revenue_cents]
+grain: [month]
+non_negative: [net_revenue_cents]
+reference_sql: |
+  WITH sales AS (
+    SELECT o.order_id, date_trunc('month', o.ordered_at)::DATE AS month
+    FROM orders o LEFT JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.status = 'paid' AND NOT coalesce(c.is_test, FALSE)
+      AND o.ordered_at >= TIMESTAMP '2026-01-01' AND o.ordered_at < TIMESTAMP '2026-04-01'
+  ),
+  gross AS (SELECT order_id, sum(quantity * unit_price_cents) AS cents FROM order_items GROUP BY order_id),
+  refunded AS (SELECT order_id, sum(amount_cents) AS cents FROM refunds GROUP BY order_id)
+  SELECT s.month, sum(g.cents - coalesce(r.cents, 0)) AS net_revenue_cents
+  FROM sales s JOIN gross g USING (order_id) LEFT JOIN refunded r USING (order_id)
+  GROUP BY s.month ORDER BY s.month
+totals:
+  net_revenue_cents: |
+    WITH kept AS (
+      SELECT order_id FROM orders
+      WHERE status = 'paid' AND ordered_at >= '2026-01-01' AND ordered_at < '2026-04-01'
+        AND (customer_id IS NULL OR customer_id IN (SELECT customer_id FROM customers WHERE NOT is_test))
+    )
+    SELECT (SELECT sum(quantity * unit_price_cents) FROM order_items SEMI JOIN kept USING (order_id))
+         - (SELECT coalesce(sum(amount_cents), 0) FROM refunds SEMI JOIN kept USING (order_id))
+keys_sql: SELECT unnest([DATE '2026-01-01', DATE '2026-02-01', DATE '2026-03-01'])
+probes:
+  - name: last_second_of_period_counts
+    setup: |
+      INSERT INTO orders VALUES (900001, NULL, '2026-03-31 23:59:59', 'paid');
+      INSERT INTO order_items VALUES (900001, 1, 1, 1000000);
+    expect: delta
+    column: net_revenue_cents
+    delta: 1000000
+  - name: first_second_after_period_ignored
+    setup: |
+      INSERT INTO orders VALUES (900002, NULL, '2026-04-01 00:00:00', 'paid');
+      INSERT INTO order_items VALUES (900002, 1, 1, 1000000);
+    expect: unchanged
+  - name: cancelled_order_ignored
+    setup: |
+      INSERT INTO orders VALUES (900003, NULL, '2026-02-10 12:00:00', 'cancelled');
+      INSERT INTO order_items VALUES (900003, 1, 1, 1000000);
+    expect: unchanged
+  - name: two_refunds_subtracted_once_each
+    setup: |
+      INSERT INTO orders VALUES (900004, NULL, '2026-02-10 12:00:00', 'paid');
+      INSERT INTO order_items VALUES (900004, 1, 1, 1000000);
+      INSERT INTO refunds VALUES (900001, 900004, '2026-02-12 12:00:00', 1000);
+      INSERT INTO refunds VALUES (900002, 900004, '2026-02-13 12:00:00', 1000);
+    expect: delta
+    column: net_revenue_cents
+    delta: 998000
+mutants:
+  - name: inclusive end date drops the last day after midnight
+    replace: [["o.ordered_at < TIMESTAMP '2026-04-01'", "o.ordered_at <= TIMESTAMP '2026-03-31'"]]
+  - name: cancelled orders counted
+    replace: [["o.status = 'paid' AND ", ""]]
+  - name: inner join drops guest orders
+    replace: [["LEFT JOIN customers", "JOIN customers"]]
+  - name: test accounts counted
+    replace: [[" AND NOT coalesce(c.is_test, FALSE)", ""]]
+  - name: refunds ignored
+    replace: [["g.cents - coalesce(r.cents, 0)", "g.cents"]]
+  - name: refunds joined row by row and fan out
+    replace: [["LEFT JOIN refunded r USING (order_id)", "LEFT JOIN (SELECT order_id, amount_cents AS cents FROM refunds) r USING (order_id)"]]
+  - name: orders without a refund dropped
+    replace: [["LEFT JOIN refunded", "JOIN refunded"]]

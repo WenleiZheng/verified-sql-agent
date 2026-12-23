@@ -1,0 +1,46 @@
+id: revenue_by_country
+question: >
+  Value of the items of paid orders placed in March 2026, per customer country. Show a missing country and guest
+  orders as 'unknown'. Test accounts do not count.
+columns: [country, gross_cents]
+grain: [country]
+non_negative: [gross_cents]
+reference_sql: |
+  SELECT coalesce(c.country, 'unknown') AS country, sum(i.quantity * i.unit_price_cents) AS gross_cents
+  FROM orders o
+  JOIN order_items i USING (order_id)
+  LEFT JOIN customers c ON c.customer_id = o.customer_id
+  WHERE o.status = 'paid' AND NOT coalesce(c.is_test, FALSE)
+    AND o.ordered_at >= TIMESTAMP '2026-03-01' AND o.ordered_at < TIMESTAMP '2026-04-01'
+  GROUP BY 1
+totals:
+  gross_cents: |
+    SELECT sum(i.quantity * i.unit_price_cents) FROM order_items i JOIN orders o USING (order_id)
+    WHERE o.status = 'paid' AND o.ordered_at >= '2026-03-01' AND o.ordered_at < '2026-04-01'
+      AND (o.customer_id IS NULL OR o.customer_id NOT IN (SELECT customer_id FROM customers WHERE is_test))
+keys_sql: SELECT unnest(['FR', 'DE', 'IT', 'ES', 'unknown'])
+probes:
+  - name: guest_order_counts
+    setup: |
+      INSERT INTO orders VALUES (900001, NULL, '2026-03-31 23:59:59', 'paid');
+      INSERT INTO order_items VALUES (900001, 1, 1, 1000000);
+    expect: delta
+    column: gross_cents
+    delta: 1000000
+  - name: test_account_ignored
+    setup: |
+      INSERT INTO customers VALUES (900001, 'qa@example.com', 'FR', '2025-07-01', TRUE);
+      INSERT INTO orders VALUES (900002, 900001, '2026-03-10 12:00:00', 'paid');
+      INSERT INTO order_items VALUES (900002, 1, 1, 1000000);
+    expect: unchanged
+mutants:
+  - name: inner join drops guest orders
+    replace: [["LEFT JOIN customers", "JOIN customers"]]
+  - name: missing country left as NULL
+    replace: [["coalesce(c.country, 'unknown') AS country", "c.country AS country"]]
+  - name: shipments join multiplies the amounts
+    replace: [["JOIN order_items i USING (order_id)", "JOIN order_items i USING (order_id) JOIN shipments s USING (order_id)"]]
+  - name: whole table instead of March
+    replace: [["AND o.ordered_at >= TIMESTAMP '2026-03-01' AND o.ordered_at < TIMESTAMP '2026-04-01'", ""]]
+  - name: test accounts counted
+    replace: [[" AND NOT coalesce(c.is_test, FALSE)", ""]]

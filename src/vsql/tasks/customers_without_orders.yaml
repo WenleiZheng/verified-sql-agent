@@ -1,0 +1,25 @@
+id: customers_without_orders
+question: >
+  List the customers, test accounts excluded, who have never placed an order of any status.
+columns: [customer_id]
+grain: [customer_id]
+reference_sql: |
+  SELECT c.customer_id FROM customers c
+  WHERE NOT c.is_test
+    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)
+keys_sql: |
+  SELECT customer_id FROM customers WHERE NOT is_test
+  EXCEPT SELECT customer_id FROM orders
+probes:
+  - name: cancelled_order_is_still_an_order
+    setup: |
+      INSERT INTO customers VALUES (900001, 'new@example.com', 'FR', '2025-07-01', FALSE);
+      INSERT INTO orders VALUES (900001, 900001, '2026-02-10 12:00:00', 'cancelled');
+    expect: unchanged
+mutants:
+  - name: NOT IN on a column that holds NULL
+    replace: [["NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)", "c.customer_id NOT IN (SELECT customer_id FROM orders)"]]
+  - name: only paid orders considered
+    replace: [["WHERE o.customer_id = c.customer_id", "WHERE o.customer_id = c.customer_id AND o.status = 'paid'"]]
+  - name: test accounts listed
+    replace: [["NOT c.is_test\n  AND ", ""]]

@@ -1,0 +1,37 @@
+id: units_sold_per_category
+question: >
+  Units sold per book category in paid orders placed in the first quarter of 2026. Test accounts do not count.
+columns: [category, units]
+grain: [category]
+non_negative: [units]
+reference_sql: |
+  SELECT b.category, sum(i.quantity) AS units
+  FROM orders o
+  JOIN order_items i USING (order_id)
+  JOIN books b USING (book_id)
+  LEFT JOIN customers c ON c.customer_id = o.customer_id
+  WHERE o.status = 'paid' AND NOT coalesce(c.is_test, FALSE)
+    AND o.ordered_at >= TIMESTAMP '2026-01-01' AND o.ordered_at < TIMESTAMP '2026-04-01'
+  GROUP BY b.category
+totals:
+  units: |
+    SELECT sum(i.quantity) FROM order_items i JOIN orders o USING (order_id)
+    WHERE o.status = 'paid' AND o.ordered_at >= '2026-01-01' AND o.ordered_at < '2026-04-01'
+      AND (o.customer_id IS NULL OR o.customer_id NOT IN (SELECT customer_id FROM customers WHERE is_test))
+keys_sql: SELECT DISTINCT category FROM books
+probes:
+  - name: two_shipments_count_once
+    setup: |
+      INSERT INTO orders VALUES (900001, NULL, '2026-02-10 12:00:00', 'paid');
+      INSERT INTO order_items VALUES (900001, 1, 500, 100);
+      INSERT INTO shipments VALUES (900001, 900001, '2026-02-12'), (900002, 900001, '2026-02-13');
+    expect: delta
+    column: units
+    delta: 500
+mutants:
+  - name: shipments join multiplies the units
+    replace: [["JOIN books b USING (book_id)", "JOIN books b USING (book_id) JOIN shipments s ON s.order_id = o.order_id"]]
+  - name: lines counted instead of units
+    replace: [["sum(i.quantity)", "count(*)"]]
+  - name: BETWEEN drops most of the last day
+    replace: [["o.ordered_at < TIMESTAMP '2026-04-01'", "o.ordered_at <= TIMESTAMP '2026-03-31'"]]

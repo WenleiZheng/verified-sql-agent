@@ -1,0 +1,7 @@
+.venv/
+build/
+approved/
+__pycache__/
+*.egg-info/
+.env
+*.duckdb

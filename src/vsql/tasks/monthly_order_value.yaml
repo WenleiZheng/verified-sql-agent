@@ -1,0 +1,38 @@
+id: monthly_order_value
+question: >
+  For each month from January to March 2026: the number of paid orders and their average item value in cents.
+  Guest orders count, test accounts do not.
+columns: [month, orders, avg_order_cents]
+grain: [month]
+non_negative: [orders, avg_order_cents]
+reference_sql: |
+  WITH per_order AS (
+    SELECT o.order_id, date_trunc('month', o.ordered_at)::DATE AS month, sum(i.quantity * i.unit_price_cents) AS cents
+    FROM orders o
+    JOIN order_items i USING (order_id)
+    LEFT JOIN customers c ON c.customer_id = o.customer_id
+    WHERE o.status = 'paid' AND NOT coalesce(c.is_test, FALSE)
+      AND o.ordered_at >= TIMESTAMP '2026-01-01' AND o.ordered_at < TIMESTAMP '2026-04-01'
+    GROUP BY 1, 2
+  )
+  SELECT month, count(*) AS orders, avg(cents) AS avg_order_cents FROM per_order GROUP BY month
+totals:
+  orders: |
+    SELECT count(*) FROM orders WHERE status = 'paid' AND ordered_at >= '2026-01-01' AND ordered_at < '2026-04-01'
+      AND (customer_id IS NULL OR customer_id IN (SELECT customer_id FROM customers WHERE NOT is_test))
+keys_sql: SELECT unnest([DATE '2026-01-01', DATE '2026-02-01', DATE '2026-03-01'])
+probes:
+  - name: cancelled_order_ignored
+    setup: |
+      INSERT INTO orders VALUES (900001, NULL, '2026-02-10 12:00:00', 'cancelled');
+      INSERT INTO order_items VALUES (900001, 1, 1, 1000000);
+    expect: unchanged
+mutants:
+  - name: item lines counted as orders
+    replace: [["sum(i.quantity * i.unit_price_cents) AS cents", "i.quantity * i.unit_price_cents AS cents"], ["GROUP BY 1, 2", ""]]
+  - name: median reported instead of the mean
+    replace: [["avg(cents)", "median(cents)"]]
+  - name: cancelled orders counted
+    replace: [["o.status = 'paid' AND ", ""]]
+  - name: quantity forgotten
+    replace: [["sum(i.quantity * i.unit_price_cents)", "sum(i.unit_price_cents)"]]
