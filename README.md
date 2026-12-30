@@ -54,6 +54,16 @@ export ANTHROPIC_API_KEY=...
 vsql run monthly_net_revenue
 ```
 
+To measure a model on the five tasks and the planted bugs, with a spending limit:
+
+```bash
+vsql bench --model claude-haiku-5-5 --max-usd 1
+```
+
+It writes every answer to `results/`, resumes where it stopped, and reports counts: tasks whose result matches
+the reference query, planted bugs the reviewer flagged, and correct queries it flagged anyway. "Flagged" means
+the reviewer raised a blocker, not that the blocker names the planted bug; read the saved text for that.
+
 ## Limits
 
 - The data is synthetic (a fictional bookstore), and small.

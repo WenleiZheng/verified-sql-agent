@@ -1,4 +1,4 @@
-"""`vsql eval`, `vsql check TASK FILE.sql`, `vsql run TASK`."""
+"""`vsql eval`, `vsql check TASK FILE.sql`, `vsql run TASK`, `vsql bench`."""
 
 import argparse
 import sys
@@ -21,10 +21,15 @@ def main(argv: list[str] | None = None) -> int:
     run = commands.add_parser("run", help="let the model write the query, then ask you to approve it")
     run.add_argument("task")
     run.add_argument("--out", type=Path, default=Path("approved"))
+    run.add_argument("--model", default=None)
+    bench = commands.add_parser("bench", help="measure a model on the tasks and planted bugs (costs money)")
+    bench.add_argument("--model", required=True)
+    bench.add_argument("--max-usd", type=float, default=1.0, help="stop before a call could take the spend past this")
+    bench.add_argument("--out", type=Path, help="results file; an existing one is resumed")
     args = parser.parse_args(argv)
 
     tasks = {t.id: t for t in spec.load_all()}
-    if args.command != "eval" and args.task not in tasks:
+    if args.command in ("check", "run") and args.task not in tasks:
         parser.error(f"unknown task {args.task!r}; choose from {', '.join(tasks)}")
     data.build(DB)
 
@@ -32,6 +37,23 @@ def main(argv: list[str] | None = None) -> int:
         result = evaluate(DB, list(tasks.values()))
         print(report(result))
         return 1 if result["false_alarms"] else 0
+
+    if args.command == "bench":
+        from .bench import bench, summary
+        from .llm import BudgetExceeded, Claude, Meter
+
+        meter = Meter(args.max_usd)
+        # no fallback: the numbers must belong to the model that was asked
+        model = Claude(args.model, meter=meter, fallback=False)
+        out = args.out or Path("results") / f"{args.model}.json"
+        try:
+            print(f"\n{summary(bench(DB, list(tasks.values()), model, out))}")
+            return 0
+        except BudgetExceeded as error:
+            print(f"Stopped: {error}. Run again to resume from {out}.")
+            return 1
+        finally:
+            print(f"This run: {meter.input_tokens} input, {meter.output_tokens} output tokens, ${meter.usd:.4f}")
 
     task = tasks[args.task]
     if args.command == "check":
@@ -41,10 +63,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(findings)} finding(s)")
         return 1 if findings else 0
 
-    from .llm import Claude
+    from .llm import MODEL, Claude
     from .pipeline import solve
 
-    model = Claude()
+    model = Claude(args.model or MODEL)
     outcome = solve(DB, task, author=model, reviewer=model)
     print(f"Attempts: {outcome.attempts}\n\n{outcome.sql}\n")
     for title, items in [
