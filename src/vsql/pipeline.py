@@ -11,6 +11,7 @@ from .spec import Task
 # What the author is told after a failed check. Never the expected values: it could fit the query to them.
 HINTS = {
     "columns": "the output columns are not the requested ones",
+    "type": "a numeric column holds values that are not numbers",
     "empty": "the query returns no row",
     "grain": "there is more than one row per key",
     "nulls": "a key column holds NULL",

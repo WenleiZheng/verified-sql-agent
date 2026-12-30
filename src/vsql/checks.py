@@ -7,6 +7,8 @@ Probes are metamorphic tests: add a row whose effect is known, run the query aga
 import shutil
 import tempfile
 from dataclasses import dataclass
+from datetime import datetime, time
+from numbers import Number
 from pathlib import Path
 
 import duckdb
@@ -26,6 +28,13 @@ def _column(columns: list[str], rows: list[tuple], name: str) -> list:
     return [r[index] for r in rows]
 
 
+def normalize(value):
+    """A timestamp at midnight and a date name the same day; the request does not fix which type a month has."""
+    if isinstance(value, datetime) and value.time() == time.min:
+        return value.date()
+    return value
+
+
 def _total(columns: list[str], rows: list[tuple], name: str) -> float:
     return sum(v or 0 for v in _column(columns, rows, name))
 
@@ -33,8 +42,12 @@ def _total(columns: list[str], rows: list[tuple], name: str) -> float:
 def static_checks(db_path: Path, task: Task, columns: list[str], rows: list[tuple]) -> list[Finding]:
     if sorted(columns) != sorted(task.columns):
         return [Finding("columns", f"expected {task.columns}, got {columns}")]
+    # A model can return text where a number belongs; say so instead of failing on the arithmetic below.
+    for name in [*task.totals, *task.non_negative, *(p["column"] for p in task.probes if "column" in p)]:
+        if not all(v is None or isinstance(v, Number) for v in _column(columns, rows, name)):
+            return [Finding("type", f"{name} is not numeric")]
     findings = []
-    keys = list(zip(*(_column(columns, rows, c) for c in task.grain), strict=True)) if rows else []
+    keys = [tuple(map(normalize, key)) for key in zip(*(_column(columns, rows, c) for c in task.grain), strict=True)] if rows else []
     if not rows:
         findings.append(Finding("empty", "the query returned no row"))
     if len(keys) != len(set(keys)):
@@ -50,7 +63,7 @@ def static_checks(db_path: Path, task: Task, columns: list[str], rows: list[tupl
         if abs(actual - expected) > 0.5:
             findings.append(Finding("control_total", f"sum({name}) is {actual}, the control query gives {expected}"))
     if task.keys_sql:
-        expected_keys = set(run_select(db_path, task.keys_sql)[1])
+        expected_keys = {tuple(map(normalize, key)) for key in run_select(db_path, task.keys_sql)[1]}
         missing, extra = expected_keys - set(keys), set(keys) - expected_keys
         if missing or extra:
             findings.append(Finding("population", f"{len(missing)} expected keys missing, {len(extra)} unexpected"))
@@ -92,6 +105,6 @@ def verify(db_path: Path, task: Task, sql: str, probes: bool = True) -> list[Fin
     except RejectedSQL as error:
         return [Finding("execution", str(error))]
     findings = static_checks(db_path, task, columns, rows)
-    if probes and not any(f.check == "columns" for f in findings):
+    if probes and not any(f.check in ("columns", "type") for f in findings):
         findings += probe_checks(db_path, task, sql, columns, rows)
     return findings

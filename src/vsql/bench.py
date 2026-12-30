@@ -1,11 +1,12 @@
 """Measure a real model: can it write the queries, and does it flag the planted bugs when it reviews?
 
-Every answer is saved as soon as it arrives, so a stopped run resumes without paying twice.
+Each case is saved as soon as it finishes, so a stopped run resumes without repeating finished cases.
 """
 
 import json
 from pathlib import Path
 
+from .checks import normalize
 from .evaluate import mutate
 from .llm import LLM, REVIEW_SCHEMA, REVIEW_SYSTEM, NoAnswer
 from .pipeline import _request, solve
@@ -21,7 +22,7 @@ def same_result(db_path: Path, task: Task, sql: str) -> bool:
         if sorted(columns) != sorted(task.columns):
             return None
         order = [columns.index(c) for c in task.columns]
-        return sorted(repr([round(float(v), 2) if _is_number(v) else v for v in (row[i] for i in order)]) for row in values)
+        return sorted(repr([round(float(v), 2) if _is_number(v) else normalize(v) for v in (row[i] for i in order)]) for row in values)
 
     try:
         return rows(sql) == rows(task.reference_sql)

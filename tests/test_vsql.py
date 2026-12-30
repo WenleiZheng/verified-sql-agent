@@ -4,6 +4,7 @@ import duckdb
 import pytest
 
 from vsql import data, spec
+from vsql.bench import same_result
 from vsql.checks import verify
 from vsql.evaluate import evaluate, mutate
 from vsql.pipeline import solve
@@ -100,3 +101,23 @@ def test_probe_catches_a_bug_the_data_does_not_show(db, tmp_path):
     wrong = mutate(task.reference_sql, next(m for m in task.mutants if m["name"] == "only paid orders considered"))
     assert verify(copy, task, wrong, probes=False) == []
     assert [f.check for f in verify(copy, task, wrong)] == ["probe:cancelled_order_is_still_an_order"]
+
+
+def test_text_in_a_numeric_column_is_a_finding_not_a_crash(db):
+    findings = verify(db, TASKS["monthly_net_revenue"], "SELECT 'a' AS month, 'b' AS net_revenue_cents")
+    assert [f.check for f in findings] == ["type"]
+
+
+def test_a_month_returned_as_a_timestamp_is_still_that_month(db):
+    task = TASKS["monthly_net_revenue"]
+    sql = task.reference_sql.replace("::DATE AS month", " AS month")
+    assert sql != task.reference_sql
+    assert verify(db, task, sql) == []
+    assert same_result(db, task, sql)
+
+
+def test_sandbox_limits_time_and_rows(db):
+    with pytest.raises(RejectedSQL, match="more than 10 rows"):
+        run_select(db, "SELECT * FROM range(11)", max_rows=10)
+    with pytest.raises(RejectedSQL):
+        run_select(db, "SELECT count(*) FROM range(100000000000) a WHERE hash(a.range) % 7 = 1", timeout_seconds=0.2)
