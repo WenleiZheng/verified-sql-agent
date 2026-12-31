@@ -121,3 +121,21 @@ def test_sandbox_limits_time_and_rows(db):
         run_select(db, "SELECT * FROM range(11)", max_rows=10)
     with pytest.raises(RejectedSQL):
         run_select(db, "SELECT count(*) FROM range(100000000000) a WHERE hash(a.range) % 7 = 1", timeout_seconds=0.2)
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_a_non_finite_number_is_a_finding(db, value):
+    """Every comparison with NaN is false, so it would pass the sign and control total checks."""
+    task = TASKS["monthly_net_revenue"]
+    sql = f"SELECT month, '{value}'::DOUBLE AS net_revenue_cents FROM ({task.reference_sql})"
+    assert "non_finite" in [f.check for f in verify(db, task, sql, probes=False)]
+
+
+def test_a_non_finite_number_that_appears_after_a_probe_is_a_finding(db):
+    task = TASKS["monthly_net_revenue"]
+    sql = (
+        "SELECT month, CASE WHEN EXISTS (SELECT 1 FROM orders WHERE order_id >= 900000) THEN 'nan'::DOUBLE "
+        f"ELSE net_revenue_cents END AS net_revenue_cents FROM ({task.reference_sql})"
+    )
+    assert verify(db, task, sql, probes=False) == []
+    assert {f.check for f in verify(db, task, sql)} == {f"probe:{p['name']}" for p in task.probes}

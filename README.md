@@ -50,7 +50,7 @@ flowchart LR
 
 1. The **author** writes one `SELECT` from the request, the schema and data notes.
 2. The **sandbox** runs it: a single statement, read-only, no file or network access, time and row limits.
-3. **Result checks**: columns, numeric types, one row per key, NULL keys, signs, control totals, expected keys.
+3. **Result checks**: columns, numeric types, finite numbers, one row per key, NULL keys, signs, control totals, expected keys.
 4. **Probes** add rows whose effect is known (a sale at 23:59:59 on the last day, a cancelled order, two shipments
    for one order) to a copy of the database and check how the result moves.
 5. The **reviewer** tries to show the query is wrong.
@@ -108,5 +108,10 @@ result matches the reference query, planted bugs the reviewer flagged, and corre
   not how often a model makes these mistakes.
 - Someone has to write the control totals and probes for each request. They state facts about the answer, not the
   query, but they are not free.
+- Control totals compare only the grand sum of a column. A result with the values of two months swapped passes
+  every check.
+- All 20 caught bugs are flagged by a hand-written control total or population query (expected keys), and these
+  queries largely restate the reference query. So 20/22 assumes someone can write them. The probes, also written by
+  hand, catch 13 of the 22 on their own.
 - A query that passes is not proven correct. It has only survived these checks.
 - Next step: measure on a live model (first-attempt success, repairs, reviewer detection rate).

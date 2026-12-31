@@ -4,10 +4,12 @@ Static checks look at the result: shape, grain, nulls, signs, control totals, ex
 Probes are metamorphic tests: add a row whose effect is known, run the query again, compare.
 """
 
+import math
 import shutil
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, time
+from decimal import Decimal
 from numbers import Number
 from pathlib import Path
 
@@ -39,6 +41,11 @@ def _total(columns: list[str], rows: list[tuple], name: str) -> float:
     return sum(v or 0 for v in _column(columns, rows, name))
 
 
+def _non_finite(columns: list[str], rows: list[tuple]) -> list[str]:
+    """Columns that hold NaN or infinity. Every comparison with NaN is false, so the sum checks cannot see it."""
+    return [c for c in columns if any(isinstance(v, (float, Decimal)) and not math.isfinite(v) for v in _column(columns, rows, c))]
+
+
 def static_checks(db_path: Path, task: Task, columns: list[str], rows: list[tuple]) -> list[Finding]:
     if sorted(columns) != sorted(task.columns):
         return [Finding("columns", f"expected {task.columns}, got {columns}")]
@@ -47,6 +54,8 @@ def static_checks(db_path: Path, task: Task, columns: list[str], rows: list[tupl
         if not all(v is None or isinstance(v, Number) for v in _column(columns, rows, name)):
             return [Finding("type", f"{name} is not numeric")]
     findings = []
+    if broken := _non_finite(columns, rows):
+        findings.append(Finding("non_finite", f"NaN or infinity in {broken}"))
     keys = [tuple(map(normalize, key)) for key in zip(*(_column(columns, rows, c) for c in task.grain), strict=True)] if rows else []
     if not rows:
         findings.append(Finding("empty", "the query returned no row"))
@@ -87,6 +96,9 @@ def probe_checks(db_path: Path, task: Task, sql: str, columns: list[str], rows: 
             finally:
                 wal = copy.with_name(copy.name + ".wal")
                 wal.unlink(missing_ok=True)
+            if broken := _non_finite(new_columns, new_rows):
+                findings.append(Finding(f"probe:{probe['name']}", f"NaN or infinity in {broken} after the probe"))
+                continue
             if probe["expect"] == "unchanged":
                 if sorted(map(repr, new_rows)) != sorted(map(repr, rows)):
                     findings.append(Finding(f"probe:{probe['name']}", "the result changed and should not have"))
