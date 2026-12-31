@@ -5,6 +5,17 @@
 A wrong SQL query usually runs without error and returns plausible numbers. This is a text-to-SQL agent that treats
 the model's query as untrusted until it passes checks that do not depend on the model, then asks a human to approve it.
 
+![Which of 22 planted SQL bugs are caught by execution alone and by result checks](docs/benchmark.png)
+
+## In 30 seconds
+
+| | |
+|---|---|
+| **Problem** | A wrong SQL query usually runs without error and returns plausible numbers. |
+| **Approach** | Treat the model's query as untrusted: sandbox, result checks and behaviour probes, then human approval. |
+| **Finding** | Execution alone catches 0 of 22 planted bugs; the checks catch 20. The two misses are about an average. |
+| **Limit** | Synthetic data, bugs written by the same author, and no run against a live model yet. |
+
 ## Result
 
 22 bugs are planted by hand in 5 correct queries. Every one changes the result on the test data.
